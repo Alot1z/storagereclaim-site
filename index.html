@@ -1,0 +1,932 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="storagereclaim — a local-only Windows storage tool. Scans drives, saves snapshots, shows what grew, checks restore points and cleans safe-list files with preview, confirm and undo.">
+<title>storagereclaim — local Windows storage tool</title>
+<style>
+:root {
+  --bg: #fafafa;
+  --bg-panel: #f4f4f4;
+  --bg-card: #ffffff;
+  --text: #1a1a1a;
+  --text-secondary: #555555;
+  --text-muted: #888888;
+  --border: #e0e0e0;
+  --border-strong: #cccccc;
+  --accent: #e07a2f;
+  --accent-soft: #f5e6d8;
+  --accent-bg: #e8681f;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --serif: Georgia, "Times New Roman", serif;
+  --shadow: 0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04);
+  --shadow-lg: 0 4px 12px rgba(0,0,0,0.08), 0 2px 4px rgba(0,0,0,0.04);
+  --radius: 6px;
+  --radius-lg: 10px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f0f0f;
+    --bg-panel: #181818;
+    --bg-card: #222222;
+    --text: #e8e8e8;
+    --text-secondary: #a0a0a0;
+    --text-muted: #666666;
+    --border: #333333;
+    --border-strong: #444444;
+    --accent: #f08a3f;
+    --accent-soft: #3a2418;
+    --accent-bg: #c0601a;
+    --shadow: 0 1px 3px rgba(0,0,0,0.3), 0 1px 2px rgba(0,0,0,0.2);
+    --shadow-lg: 0 4px 12px rgba(0,0,0,0.4), 0 2px 4px rgba(0,0,0,0.2);
+  }
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { scroll-behavior: smooth; }
+body {
+  font-family: var(--sans);
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.6;
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+}
+.skip-link {
+  position: absolute;
+  top: -40px; left: 0;
+  background: var(--accent-bg); color: #fff;
+  padding: 8px 16px; z-index: 100;
+  border-radius: var(--radius) 0 0 0;
+  font-weight: 600; text-decoration: none;
+}
+.skip-link:focus { top: 0; }
+*:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.container { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
+.header {
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+  position: sticky; top: 0; z-index: 50;
+}
+.header-inner {
+  display: flex; align-items: center; justify-content: space-between;
+  height: 56px; max-width: 1100px; margin: 0 auto; padding: 0 24px;
+}
+.mark { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text); font-family: var(--mono); font-size: 13px; font-weight: 600; }
+.mark svg { width: 22px; height: 22px; }
+.header-nav { display: flex; align-items: center; gap: 8px; }
+.nav-link { color: var(--text-secondary); text-decoration: none; font-size: 13px; padding: 6px 12px; border-radius: var(--radius); }
+.nav-link:hover { color: var(--text); background: var(--bg-card); }
+.nav-link.primary { background: var(--accent-bg); color: #fff; font-weight: 600; }
+.hero { padding: 64px 0 48px; text-align: center; }
+.hero-eyebrow { font-family: var(--mono); font-size: 12px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 16px; }
+.hero h1 { font-family: var(--serif); font-size: clamp(32px, 5vw, 52px); font-weight: 400; letter-spacing: -0.02em; line-height: 1.15; margin-bottom: 16px; }
+.hero-subtitle { font-size: clamp(16px, 2vw, 19px); color: var(--text-secondary); max-width: 600px; margin: 0 auto 32px; line-height: 1.5; }
+.hero-actions { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-bottom: 40px; }
+.btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: var(--radius); font-size: 14px; font-weight: 600; text-decoration: none; border: 1px solid transparent; }
+.btn-primary { background: var(--accent-bg); color: #fff; }
+.btn-primary:hover { background: var(--accent); }
+.btn-secondary { background: var(--bg-card); color: var(--text); border-color: var(--border-strong); }
+.btn-secondary:hover { background: var(--bg-panel); border-color: var(--text-muted); }
+.btn-copy { background: var(--bg-card); border: 1px solid var(--border-strong); padding: 8px 10px; border-radius: var(--radius); color: var(--text-muted); cursor: pointer; font-size: 11px; font-family: var(--mono); }
+.btn-copy:hover { color: var(--text); }
+.btn-copy.copied { background: var(--accent-soft); color: var(--accent); }
+.terminal-window {
+  max-width: 680px; margin: 0 auto;
+  background: var(--bg-card); border: 1px solid var(--border);
+  border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); overflow: hidden;
+}
+.terminal-bar { display: flex; align-items: center; gap: 8px; padding: 10px 16px; background: var(--bg-panel); border-bottom: 1px solid var(--border); }
+.terminal-dots { display: flex; gap: 6px; }
+.terminal-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--border-strong); }
+.terminal-dot.red { background: #e06060; }
+.terminal-dot.yellow { background: #e0c060; }
+.terminal-dot.green { background: #60c060; }
+.terminal-title { font-family: var(--mono); font-size: 11px; color: var(--text-muted); margin-left: 8px; }
+.terminal-body {
+  padding: 16px; font-family: var(--mono); font-size: 13px; line-height: 1.55;
+  background: #1a1a1a; color: #d4d4d4; min-height: 120px; overflow-x: auto;
+}
+.terminal-body .prompt { color: #569cd6; }
+.terminal-body .command { color: #dcdcaa; }
+.terminal-body .output { color: #9cdcfe; }
+.terminal-body .highlight { color: #ce9178; font-weight: 600; }
+.terminal-body .dim { color: #6a6a6a; }
+.terminal-body .success { color: #4ec9b0; }
+.numbers-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 40px 0 48px; }
+.number-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px; text-align: center; }
+.number-value { font-family: var(--mono); font-size: clamp(24px, 3vw, 32px); font-weight: 700; color: var(--accent); line-height: 1.1; margin-bottom: 6px; }
+.number-label { font-size: 12px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.number-note { font-size: 11px; color: var(--text-muted); margin-top: 4px; font-family: var(--mono); }
+.section { padding: 40px 0; }
+.section-alt { background: var(--bg-panel); }
+.section-header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 24px; }
+.section-num { font-family: var(--mono); font-size: 12px; color: var(--text-muted); font-weight: 600; }
+.section h2 { font-family: var(--serif); font-size: clamp(24px, 3vw, 30px); font-weight: 400; letter-spacing: -0.01em; }
+.section-intro { color: var(--text-secondary); font-size: 15px; margin-bottom: 24px; max-width: 600px; }
+.blocks-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.block-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px; }
+.block-card:hover { border-color: var(--accent); }
+.block-label { font-family: var(--mono); font-size: 11px; color: var(--accent); text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; margin-bottom: 8px; }
+.block h3 { font-size: 16px; font-weight: 600; margin-bottom: 8px; }
+.block p { font-size: 14px; color: var(--text-secondary); line-height: 1.5; }
+.block pre { margin-top: 12px; font-family: var(--mono); font-size: 12px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; overflow-x: auto; color: var(--text); line-height: 1.4; }
+.workflow-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.step { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px; position: relative; }
+.step-num { position: absolute; top: -10px; left: 20px; background: var(--accent-bg); color: #fff; width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; font-family: var(--mono); }
+.step h3 { font-size: 15px; font-weight: 600; margin: 8px 0 10px; }
+.step p, .step li { font-size: 13px; color: var(--text-secondary); line-height: 1.5; }
+.step pre { margin-top: 10px; font-family: var(--mono); font-size: 11px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; overflow-x: auto; color: var(--text); }
+.limits-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+.limit-card { background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px 20px; }
+.limit-card h4 { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.limit-card p { font-size: 13px; color: var(--text-secondary); line-height: 1.5; }
+.footer { border-top: 1px solid var(--border); padding: 32px 0; margin-top: 40px; background: var(--bg-panel); }
+.footer-inner { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }
+.footer-brand { font-family: var(--mono); font-size: 13px; color: var(--text-muted); }
+.footer-links { display: flex; gap: 20px; font-size: 13px; }
+.footer-links a { color: var(--text-secondary); text-decoration: none; }
+.footer-links a:hover { color: var(--accent); }
+.footer-credit { font-size: 12px; color: var(--text-muted); font-family: var(--mono); }
+.repo-visual { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px; margin-top: 24px; }
+.repo-file-tree { font-family: var(--mono); font-size: 13px; line-height: 1.8; }
+.repo-file-tree .folder { color: var(--accent); }
+.repo-file-tree .file { color: var(--text-secondary); }
+.repo-file-tree .indent { padding-left: 20px; }
+.drive-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 20px 0; }
+.drive-card { background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; cursor: pointer; transition: all 0.15s; position: relative; }
+.drive-card:hover { border-color: var(--accent); }
+.drive-card.active { border-color: var(--accent); background: var(--accent-soft); }
+.drive-letter { font-family: var(--mono); font-size: 20px; font-weight: 700; margin-bottom: 4px; }
+.drive-size { font-family: var(--mono); font-size: 12px; color: var(--accent); font-weight: 600; }
+.drive-files { font-size: 11px; color: var(--text-muted); font-family: var(--mono); margin-top: 2px; }
+.drive-scan-time { position: absolute; top: 10px; right: 12px; font-family: var(--mono); font-size: 10px; color: var(--text-muted); }
+.highlight-num { font-family: var(--mono); color: var(--accent); font-weight: 600; }
+.scan-section { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 24px; }
+.scan-cmds { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 16px; }
+.scan-cmd { background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
+.scan-cmd-label { font-family: var(--mono); font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px; }
+.scan-cmd code { font-family: var(--mono); font-size: 12px; color: var(--text); background: var(--bg-card); padding: 4px 8px; border-radius: 3px; display: block; }
+.compare-table { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; margin: 20px 0; }
+.compare-table table { width: 100%; border-collapse: collapse; }
+.compare-table th { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); font-weight: 600; text-align: left; padding: 10px 14px; background: var(--bg-panel); border-bottom: 1px solid var(--border); }
+.compare-table td { font-family: var(--mono); font-size: 12px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.compare-table tr:last-child td { border-bottom: none; }
+.compare-table .positive { color: #4ec9b0; }
+.compare-table .negative { color: #e06060; }
+.compare-table .neutral { color: var(--text-muted); }
+@media (max-width: 640px) {
+  .header-inner { padding: 0 16px; }
+  .container { padding: 0 16px; }
+  .hero { padding: 40px 0 32px; }
+  .nav-link span { display: none; }
+  .nav-link { padding: 6px 10px; }
+  .numbers-strip { grid-template-columns: repeat(2, 1fr); }
+  .blocks-grid { grid-template-columns: 1fr; }
+  .workflow-steps { grid-template-columns: 1fr; }
+}
+@media print {
+  .header, .footer, .btn-copy, .skip-link { display: none; }
+}
+</style>
+</head>
+<body>
+<a href="#main" class="skip-link">Skip to main content</a>
+
+<header class="header">
+  <div class="header-inner">
+    <a href="#" class="mark" aria-label="storagereclaim home">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 3h16v18H4z"/>
+        <path d="M8 9h2v6H8z"/>
+        <path d="M13 9h2v6h-2z"/>
+        <path d="M8 13h7v2H8z"/>
+      </svg>
+      <span>storagereclaim</span>
+    </a>
+    <nav class="header-nav" aria-label="Primary">
+      <a href="#how-it-works" class="nav-link"><span>How it works</span></a>
+      <a href="#commands" class="nav-link"><span>Commands</span></a>
+      <a href="#limits" class="nav-link"><span>Limits</span></a>
+      <a href="https://github.com/Alot1z/storagereclaim" class="nav-link" target="_blank" rel="noopener"><span>GitHub</span></a>
+      <a href="https://github.com/Alot1z/storagereclaim#install" class="nav-link primary"><span>Install</span></a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<div class="container">
+
+  <section class="hero">
+    <div class="hero-eyebrow">Local Windows storage tool</div>
+    <h1>Know what is on your drives. Clean what you choose.</h1>
+    <p class="hero-subtitle">
+      Scans C:, D: and E:, saves snapshots, compares them, checks restore point storage, and cleans only files you approve. Everything stays on this PC. No network calls. No telemetry.
+    </p>
+    <div class="hero-actions">
+      <a href="https://github.com/Alot1z/storagereclaim#install" class="btn btn-primary">Install from GitHub</a>
+      <a href="#commands" class="btn btn-secondary">See commands</a>
+    </div>
+
+    <div class="terminal-window" role="img" aria-label="Terminal showing storagereclaim scan summary output">
+      <div class="terminal-bar">
+        <div class="terminal-dots">
+          <span class="terminal-dot red"></span>
+          <span class="terminal-dot yellow"></span>
+          <span class="terminal-dot green"></span>
+        </div>
+        <span class="terminal-title">PS> storagereclaim scan --fast --drives C:,D:,E: --label baseline</span>
+      </div>
+      <div class="terminal-body">
+        <div><span class="prompt">PS</span> <span class="command">&gt;</span> storagereclaim scan --fast --drives C:,D:,E: --label baseline</div>
+        <div style="margin-top: 8px;"><span class="dim">Scanning C:... Done 5,625 ms, 3,565,266 files, 432.0 GiB</span></div>
+        <div><span class="dim">Scanning D:... Done 10,521 ms, 2,813,057 files, 388.2 GiB</span></div>
+        <div><span class="dim">Scanning E:... Done 22,737 ms, 4,273,636 files, 1.43 TiB</span></div>
+        <div style="margin-top: 10px; border-top: 1px solid #333; padding-top: 8px;">
+          <span class="success">Snapshot saved</span> <span class="dim">personal/snapshots/2026-12-17T12-37-21-813Z-baseline.json</span><br>
+          <span class="dim">Total: 2.23 TB across 10,651,959 files</span>
+        </div>
+      </div>
+    </div>
+    <div style="margin-top: 12px; font-size: 12px; color: var(--text-muted); font-family: var(--mono);">
+      Real output from this PC, 2026-12-17. Run with Node 26 through WEP CLI. See <a href="#numbers" style="color: var(--accent);">the numbers</a> below.
+    </div>
+  </section>
+
+  <section id="numbers" class="section">
+    <div class="numbers-strip">
+      <div class="number-card">
+        <div class="number-value">10.6M</div>
+        <div class="number-label">Files scanned</div>
+        <div class="number-note">C + D + E, 2026-12-17</div>
+      </div>
+      <div class="number-card">
+        <div class="number-value">2.23 TB</div>
+        <div class="number-label">Total size</div>
+        <div class="number-note">Index path, fast</div>
+      </div>
+      <div class="number-card">
+        <div class="number-value">5.6s</div>
+        <div class="number-label">Fast scan C:</div>
+        <div class="number-note">Everything index</div>
+      </div>
+      <div class="number-card">
+        <div class="number-value">22.7s</div>
+        <div class="number-label">Fast scan E:</div>
+        <div class="number-note">83 folders indexed</div>
+      </div>
+      <div class="number-card">
+        <div class="number-value">0</div>
+        <div class="number-label">Network calls</div>
+        <div class="number-note">Always, by design</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-header">
+      <span class="section-num">01</span>
+      <h2>Three drives, measured on this PC</h2>
+    </div>
+    <p class="section-intro">
+      Handles three fixed drives: a fast SSD for C: and two HDDs for D: and E:. Each path uses a different method with different speed and memory.
+    </p>
+
+    <div class="drive-cards" id="driveCards">
+      <div class="drive-card active" data-drive="C" tabindex="0" role="button" aria-label="C drive details">
+        <div class="drive-scan-time">SSD</div>
+        <div class="drive-letter">C:</div>
+        <div class="drive-size">432.0 GiB</div>
+        <div class="drive-files">3,565,266 files</div>
+      </div>
+      <div class="drive-card" data-drive="D" tabindex="0" role="button" aria-label="D drive details">
+        <div class="drive-scan-time">HDD</div>
+        <div class="drive-letter">D:</div>
+        <div class="drive-size">388.2 GiB</div>
+        <div class="drive-files">2,813,057 files</div>
+      </div>
+      <div class="drive-card" data-drive="E" tabindex="0" role="button" aria-label="E drive details">
+        <div class="drive-scan-time">HDD</div>
+        <div class="drive-letter">E:</div>
+        <div class="drive-size">1.43 TiB</div>
+        <div class="drive-files">4,273,636 files</div>
+      </div>
+    </div>
+
+    <div id="driveDetails" style="margin-top: 20px;">
+      <div class="compare-table" id="driveTableC">
+        <table>
+          <thead><tr><th>Path</th><th>Time</th><th>Files</th><th>Size</th><th>Peak memory</th><th>Admin</th></tr></thead>
+          <tbody>
+            <tr><td>Fast (index)</td><td>5,625 ms</td><td>3,565,266</td><td>432.0 GiB</td><td class="neutral">60.6 MiB (Node)</td><td class="neutral">No</td></tr>
+            <tr><td>MFT helper</td><td>10,359 ms</td><td>3,470,862</td><td>365.8 GiB</td><td class="neutral">152.5 MiB</td><td class="highlight-num">Yes</td></tr>
+            <tr><td>Walk 12 s partial</td><td>12,137 ms</td><td>62,572 done</td><td>37.8 GiB done</td><td class="neutral">not captured</td><td class="neutral">No</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p style="font-size: 11px; color: var(--text-muted); font-family: var(--mono); margin: 4px 0 16px;">
+        C: is a 256 GB SSD. Fast path uses Everything index with 21 top folders. MFT reads NTFS metadata read-only and needs an elevated process. Walk path was time-boxed at 12 seconds and only reached 16 top folders.
+      </p>
+
+      <div class="compare-table" id="driveTableD" style="display:none;">
+        <table>
+          <thead><tr><th>Path</th><th>Time</th><th>Files</th><th>Size</th><th>Peak memory</th><th>Admin</th></tr></thead>
+          <tbody>
+            <tr><td>Fast (index)</td><td>10,521 ms</td><td>2,813,057</td><td>388.2 GiB</td><td class="neutral">62.7 MiB (Node)</td><td class="neutral">No</td></tr>
+            <tr><td>MFT helper</td><td>23,341 ms</td><td>2,813,053</td><td>423.5 GiB</td><td class="neutral">115.0 MiB</td><td class="highlight-num">Yes</td></tr>
+            <tr><td>Walk 12 s partial</td><td>12,137 ms</td><td>5,528 done</td><td>49.1 GiB done</td><td class="neutral">not captured</td><td class="neutral">No</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p style="font-size: 11px; color: var(--text-muted); font-family: var(--mono); margin: 4px 0 16px; display:none;" id="driveNoteD">
+        D: is a 500 GB HDD. Fast path uses Everything index with 31 top folders. MFT reads NTFS metadata read-only and needs an elevated process. Walk path was time-boxed at 12 seconds and only reached 5 top folders.
+      </p>
+
+      <div class="compare-table" id="driveTableE" style="display:none;">
+        <table>
+          <thead><tr><th>Path</th><th>Time</th><th>Files</th><th>Size</th><th>Peak memory</th><th>Admin</th></tr></thead>
+          <tbody>
+            <tr><td>Fast (index)</td><td>22,737 ms</td><td>4,273,636</td><td>1.43 TiB</td><td class="neutral">66.9 MiB (Node)</td><td class="neutral">No</td></tr>
+            <tr><td>MFT helper</td><td>148 s CLI</td><td>3,883,935</td><td>897.8 GiB</td><td class="neutral">249.6 MiB</td><td class="highlight-num">Yes</td></tr>
+            <tr><td>Walk 6 s resume</td><td>6,139 ms</td><td>55,442 done</td><td>100.6 GiB done</td><td class="neutral">158.5 MiB (Node)</td><td class="neutral">No</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p style="font-size: 11px; color: var(--text-muted); font-family: var(--mono); margin: 4px 0 16px; display:none;" id="driveNoteE">
+        E: is a 2 TB HDD, the largest drive. Fast path uses Everything index with 83 top folders. MFT took about 2.5 minutes and reports verification outside the 0.70..1.35 band (ratio 0.583) because 998,162 reparse records were skipped, including a WSL top folder that MFT sees as only 5,430 bytes while the index sees 572 GB under it. The MFT helper reports this honestly instead of hiding it. Walk was time-boxed at 6 seconds after resume and processed 55,442 files.
+      </p>
+    </div>
+  </section>
+
+  <section id="how-it-works" class="section section-alt">
+    <div class="section-header">
+      <span class="section-num">02</span>
+      <h2>Building blocks</h2>
+    </div>
+    <p class="section-intro">
+      Six pieces work together. Each one can be missing and the tool still does something useful.
+    </p>
+
+    <div class="blocks-grid">
+      <div class="block-card">
+        <div class="block-label">01 / Scan</div>
+        <h3>Scan drives into snapshots</h3>
+        <p>Reads top-level folders and files. Includes hidden and system entries. Skips junctions, symlinks and locked files. Saves JSON snapshots to the personal folder.</p>
+        <pre>storagereclaim scan
+storagereclaim scan --fast --drives C:,D:,E: --label baseline
+storagereclaim scan --mft --drives C:
+storagereclaim scan --max-seconds 30 --fresh --label partial</pre>
+      </div>
+
+      <div class="block-card">
+        <div class="block-label">02 / Compare</div>
+        <h3>Compare snapshots</h3>
+        <p>Uses the two newest snapshots by default. Shows total growth, per-drive growth, top growing folders, new items and removed items.</p>
+        <pre>storagereclaim compare
+storagereclaim compare baseline.json latest.json --top 15</pre>
+      </div>
+
+      <div class="block-card">
+        <div class="block-label">03 / Report</div>
+        <h3>Write a report</h3>
+        <p>Writes JSON and text reports with drive totals, largest items, adapter state, restore point info, safe cleanup targets and admin command text.</p>
+        <pre>storagereclaim report
+storagereclaim report --snapshot &lt;file&gt; --json</pre>
+      </div>
+
+      <div class="block-card">
+        <div class="block-label">04 / Restore check</div>
+        <h3>Check restore points</h3>
+        <p>Reads shadow storage cap and shadow copies with <code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">vssadmin</code>. Prints exact admin commands for you to run. Never runs them.</p>
+        <pre>storagereclaim restore
+storagereclaim restore --json</pre>
+      </div>
+
+      <div class="block-card">
+        <div class="block-label">05 / Clean</div>
+        <h3>Clean safe-list files</h3>
+        <p>Preview first, then confirm with the plan id. Files move to quarantine and are recorded in an undo log. Undo moves them back. Purge deletes them permanently with confirm.</p>
+        <pre>storagereclaim clean preview --target user-temp
+storagereclaim clean apply --plan &lt;planId&gt; --confirm &lt;planId&gt;
+storagereclaim undo &lt;planId&gt;
+storagereclaim clean purge --plan &lt;planId&gt; --confirm &lt;planId&gt;</pre>
+      </div>
+
+      <div class="block-card">
+        <div class="block-label">06 / Optional adapters</div>
+        <h3>WEP, Everything, MFT</h3>
+        <p>WEP CLI for safe PATH changes. Everything <code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">es.exe</code> for fast lookup and folder sizes. A dependency-free Rust helper <code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">sr-mft</code> reads NTFS metadata read-only. The core works with none of them.</p>
+        <pre>storagereclaim adapters
+storagereclaim find "report.pdf" --limit 20</pre>
+      </div>
+    </div>
+  </section>
+
+  <section id="commands" class="section">
+    <div class="section-header">
+      <span class="section-num">03</span>
+      <h2>Commands</h2>
+    </div>
+    <p class="section-intro">
+      Run through WEP with Node 26, or use the installed launcher after <code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">install.ps1</code>.
+    </p>
+
+    <div class="scan-section">
+      <h3 style="font-family: var(--serif); font-size: 20px; font-weight: 400; margin-bottom: 8px;">Scan and snapshots</h3>
+      <p style="color: var(--text-secondary); font-size: 14px; margin-bottom: 4px;">The default scan walks the filesystem. <code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">--fast</code> tries the Everything index first, then falls back to MFT or walk. <code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">--mft</code> uses the NTFS file table directly and needs elevation.</p>
+      <div class="scan-cmds">
+        <div class="scan-cmd">
+          <div class="scan-cmd-label">Default scan</div>
+          <code>storagereclaim scan</code>
+        </div>
+        <div class="scan-cmd">
+          <div class="scan-cmd-label">Fast, all drives, labeled</div>
+          <code>storagereclaim scan --fast --drives C:,D:,E: --label baseline</code>
+        </div>
+        <div class="scan-cmd">
+          <div class="scan-cmd-label">MFT, C: only</div>
+          <code>storagereclaim scan --mft --drives C:</code>
+        </div>
+        <div class="scan-cmd">
+          <div class="scan-cmd-label">Time-boxed, fresh start</div>
+          <code>storagereclaim scan --max-seconds 30 --fresh --label partial</code>
+        </div>
+        <div class="scan-cmd">
+          <div class="scan-cmd-label">List snapshots</div>
+          <code>storagereclaim snapshots</code>
+        </div>
+      </div>
+    </div>
+
+    <div style="margin-top: 20px;">
+      <h3 style="font-family: var(--serif); font-size: 20px; font-weight: 400; margin-bottom: 12px;">Summarize, compare, report</h3>
+      <div class="scan-cmds">
+        <div class="scan-cmd">
+          <div class="scan-cmd-label">Summarize</div>
+          <code>storagereclaim summarize</code>
+        </div>
+        <div class="scan-cmd">
+          <div class="scan-cmd-label">Compare</div>
+          <code>storagereclaim compare</code>
+        </div>
+        <div class="scan-cmd">
+          <div class="scan-cmd-label">Report</div>
+          <code>storagereclaim report</code>
+        </div>
+        <div class="scan-cmd">
+          <div class="scan-cmd-label">Restore check</div>
+          <code>storagereclaim restore</code>
+        </div>
+      </div>
+    </div>
+
+    <div style="margin-top: 20px;">
+      <h3 style="font-family: var(--serif); font-size: 20px; font-weight: 400; margin-bottom: 12px;">Clean</h3>
+      <div class="scan-cmds">
+        <div class="scan-cmd">
+          <div class="scan-cmd-label">List safe targets</div>
+          <code>storagereclaim clean list</code>
+        </div>
+        <div class="scan-cmd">
+          <div class="scan-cmd-label">Preview user temp</div>
+          <code>storagereclaim clean preview --target user-temp</code>
+        </div>
+        <div class="scan-cmd">
+          <div class="scan-cmd-label">Apply with confirm</div>
+          <code>storagereclaim clean apply --plan &lt;planId&gt; --confirm &lt;planId&gt;</code>
+        </div>
+        <div class="scan-cmd">
+          <div class="scan-cmd-label">Undo</div>
+          <code>storagereclaim undo &lt;planId&gt;</code>
+        </div>
+      </div>
+    </div>
+
+    <div style="margin-top: 20px;">
+      <h3 style="font-family: var(--serif); font-size: 20px; font-weight: 400; margin-bottom: 12px;">Find and adapters</h3>
+      <div class="scan-cmds">
+        <div class="scan-cmd">
+          <div class="scan-cmd-label">Find files (Everything)</div>
+          <code>storagereclaim find "report.pdf" --limit 20</code>
+        </div>
+        <div class="scan-cmd">
+          <div class="scan-cmd-label">List adapters</div>
+          <code>storagereclaim adapters</code>
+        </div>
+        <div class="scan-cmd">
+          <div class="scan-cmd-label">WEP status</div>
+          <code>storagereclaim wep status</code>
+        </div>
+        <div class="scan-cmd">
+          <div class="scan-cmd-label">Doctor</div>
+          <code>storagereclaim doctor</code>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section-alt">
+    <div class="section-header">
+      <span class="section-num">04</span>
+      <h2>One real workflow</h2>
+    </div>
+    <p class="section-intro">
+      A typical session: scan, look at what changed, write a report, check restore points, preview a clean, and apply only what you confirm.
+    </p>
+
+    <div class="workflow-steps">
+      <div class="step">
+        <div class="step-num">1</div>
+        <h3>Scan the drives</h3>
+        <p>Run a fast scan across all three drives and give it a label.</p>
+        <pre>storagereclaim scan --fast --drives C:,D:,E: --label baseline</pre>
+        <p style="margin-top: 8px;">Result on this PC: 2.23 TB across 10.6M files in about 39 seconds total.</p>
+      </div>
+
+      <div class="step">
+        <div class="step-num">2</div>
+        <h3>Compare later</h3>
+        <p>Run another scan later and compare with the baseline.</p>
+        <pre>storagereclaim scan --fast --drives C:,D:,E: --label followup
+storagereclaim compare</pre>
+        <p style="margin-top: 8px;">Shows total change, per-drive change, top growing folders and new items.</p>
+      </div>
+
+      <div class="step">
+        <div class="step-num">3</div>
+        <h3>Write a report</h3>
+        <p>Get a JSON and text report with totals, largest items and restore point info.</p>
+        <pre>storagereclaim report</pre>
+        <p style="margin-top: 8px;">Saved to <code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">personal/reports/</code>.</p>
+      </div>
+
+      <div class="step">
+        <div class="step-num">4</div>
+        <h3>Check restore points</h3>
+        <p>Read the shadow storage cap and shadow copies. Review the admin commands it prints.</p>
+        <pre>storagereclaim restore</pre>
+        <p style="margin-top: 8px;">Never runs them. You run them yourself in an elevated shell.</p>
+      </div>
+
+      <div class="step">
+        <div class="step-num">5</div>
+        <h3>Preview a clean</h3>
+        <p>Preview what safe-list files would be cleaned, without moving anything.</p>
+        <pre>storagereclaim clean preview --target user-temp</pre>
+        <p style="margin-top: 8px;">Writes a preview plan to <code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">personal/clean-logs/</code>.</p>
+      </div>
+
+      <div class="step">
+        <div class="step-num">6</div>
+        <h3>Apply or undo</h3>
+        <p>Apply only what you confirm with the plan id. Undo moves files back. Purge deletes permanently with confirm.</p>
+        <pre>storagereclaim clean apply --plan &lt;planId&gt; --confirm &lt;planId&gt;
+storagereclaim undo &lt;planId&gt;</pre>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-header">
+      <span class="section-num">05</span>
+      <h2>Compare: baseline vs followup</h2>
+    </div>
+    <p class="section-intro">
+      Two real snapshots from this PC on 2026-12-17, about 9 minutes apart. Total changed by less than 2 MB because nothing major moved.
+    </p>
+
+    <div class="compare-table">
+      <table>
+        <thead><tr><th>Drive</th><th>Baseline</th><th>Followup</th><th>Change</th></tr></thead>
+        <tbody>
+          <tr><td>C:</td><td>432.0 GiB</td><td>432.0 GiB</td><td class="negative">−1.74 MB</td></tr>
+          <tr><td>D:</td><td>388.2 GiB</td><td>388.2 GiB</td><td class="neutral">0 B</td></tr>
+          <tr><td>E:</td><td>1.43 TB</td><td>1.43 TB</td><td class="positive">+72.3 KB</td></tr>
+          <tr><td><strong>Total</strong></td><td><strong>2.23 TB</strong></td><td><strong>2.23 TB</strong></td><td class="negative"><strong>−1.67 MB</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div style="margin-top: 12px; font-size: 13px; color: var(--text-secondary);">
+      Grew: the repository folder on E: (+72.3 KB) and the Windows folder on C: (+14.6 KB). Shrank: the Users folder on C: (−1.75 MB).
+    </div>
+  </section>
+
+  <section id="limits" class="section section-alt">
+    <div class="section-header">
+      <span class="section-num">06</span>
+      <h2>What is not done yet</h2>
+    </div>
+    <p class="section-intro">
+      Honest limits from this PC on 2026-12-17. The tool does what the numbers above show. These are the gaps.
+    </p>
+
+    <div class="limits-grid">
+      <div class="limit-card">
+        <h4>Full walk not finished</h4>
+        <p>A complete raw walk of C:, D: and E: (about 10.6M files) did not finish live. Two attempts on the slow HDDs were stopped. Walk is covered by fixture tests; live snapshots use <code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">--fast</code> index.</p>
+      </div>
+
+      <div class="limit-card">
+        <h4>Everything not auto-detected by default</h4>
+        <p><code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">es.exe</code> is in <code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">&lt;program-files&gt;/Everything/</code> on this PC, which is not in the default detection paths. Use <code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">--es</code> or set <code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">everything.esPath</code> in <code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">personal/config.json</code>.</p>
+      </div>
+
+      <div class="limit-card">
+        <h4>MFT verification on E: is outside tolerance</h4>
+        <p>The MFT total for E: is 897.8 GiB against 1.54 TiB used (ratio 0.583). The helper skips 998,162 reparse records, including a WSL folder. It reports <code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">withinTolerance: false</code> instead of hiding this.</p>
+      </div>
+
+      <div class="limit-card">
+        <h4>MFT needs elevation</h4>
+        <p><code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">--mft</code> reads the raw NTFS volume and needs an elevated process. The fallback to walk is tested with a fake runner, not a live standard-user run on this session.</p>
+      </div>
+
+      <div class="limit-card">
+        <h4>No live local model summary</h4>
+        <p>The optional local <code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">llama-cli</code> summary is off by default and tested with a fake runner. There is no <code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">llama-cli</code> binary or GGUF model on this PC.</p>
+      </div>
+
+      <div class="limit-card">
+        <h4>Clean apply, undo, purge, uninstall not run live</h4>
+        <p>These are covered by fixture or static tests. No real user files were deleted. Live clean is preview only on this PC.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-header">
+      <span class="section-num">07</span>
+      <h2>The repository</h2>
+    </div>
+    <p class="section-intro">
+      The private repo is the implementation. This public site is presentation only.
+    </p>
+
+    <div class="repo-visual">
+      <div style="font-family: var(--mono); font-size: 11px; color: var(--text-muted); margin-bottom: 12px;">
+        Alot1z/storagereclaim (private) and Alot1z/storagereclaim-site (public, this page)
+      </div>
+      <div class="repo-file-tree">
+        <div><span class="folder">storagereclaim/</span></div>
+        <div class="indent"><span class="folder">src/</span></div>
+        <div class="indent" style="padding-left: 40px;"><span class="file">cli.js</span> <span class="file">core/</span> <span class="file">adapters/</span> <span class="file">lib/</span></div>
+        <div class="indent" style="padding-left: 40px;"><span class="folder">native/</span> <span class="file">sr-mft</span> (Rust, dependency-free)</div>
+        <div class="indent"><span class="folder">docs/</span></div>
+        <div class="indent" style="padding-left: 40px;"><span class="file">USAGE.md</span> <span class="file">ARCHITECTURE.md</span> <span class="file">PLAN.md</span></div>
+        <div class="indent" style="padding-left: 40px;"><span class="file">index.html</span> <span class="file">styles.css</span> <span class="file">app.js</span></div>
+        <div class="indent"><span class="folder">tests/</span></div>
+        <div class="indent" style="padding-left: 40px;"><span class="file">65 tests, 0 fail</span></div>
+        <div class="indent"><span class="folder">scripts/</span></div>
+        <div class="indent" style="padding-left: 40px;"><span class="file">leak-check.mjs</span></div>
+        <div class="indent"><span class="file">install.ps1</span> <span class="file">uninstall.ps1</span></div>
+        <div class="indent"><span class="folder">personal.example/</span></div>
+        <div class="indent" style="padding-left: 40px;"><span class="file">shape only, no real data</span></div>
+        <div class="indent"><span class="file">package.json</span> (ESM, zero runtime deps)</div>
+        <div class="indent"><span class="file">LICENSE</span> (MIT)</div>
+      </div>
+    </div>
+
+    <div style="margin-top: 24px; padding: 16px; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-lg);">
+      <p style="font-size: 13px; color: var(--text-secondary);">
+        The public site repo <code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">Alot1z/storagereclaim-site</code> holds only this page, plus a short README that says it is presentation only. The implementation stays private. No source code, no machine paths, no personal data is public.
+      </p>
+    </div>
+  </section>
+
+  <section id="install" class="section section-alt">
+    <div class="section-header">
+      <span class="section-num">08</span>
+      <h2>Install</h2>
+    </div>
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start;">
+      <div>
+        <h3 style="font-family: var(--serif); font-size: 22px; font-weight: 400; margin-bottom: 12px;">From GitHub</h3>
+        <p style="color: var(--text-secondary); font-size: 14px; margin-bottom: 16px;">Clone the private repo on this PC, then run the installer.</p>
+        <pre style="background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; font-family: var(--mono); font-size: 13px; line-height: 1.5; overflow-x: auto;">
+git clone https://github.com/Alot1z/storagereclaim.git
+cd storagereclaim
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1</pre>
+        <p style="margin-top: 12px; font-size: 13px; color: var(--text-secondary);">
+          The installer checks Node 26, installs a launcher in <code style="font-family: var(--mono); font-size: 12px; background: var(--bg-panel); padding: 2px 4px; border-radius: 2px;">%LOCALAPPDATA%\storagereclaim\bin</code>, adds it to the User PATH through WEP CLI when WEP is found, and writes an install record for uninstall.
+        </p>
+      </div>
+      <div>
+        <h3 style="font-family: var(--serif); font-size: 22px; font-weight: 400; margin-bottom: 12px;">After install</h3>
+        <p style="color: var(--text-secondary); font-size: 14px; margin-bottom: 12px;">The launcher is on your PATH. Use it directly.</p>
+        <pre style="background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; font-family: var(--mono); font-size: 13px; line-height: 1.5; overflow-x: auto;">
+storagereclaim --version
+storagereclaim scan --fast
+storagereclaim doctor</pre>
+        <p style="margin-top: 12px; font-size: 13px; color: var(--text-secondary);">
+          Or run through WEP with Node 26 from the repo:
+        </p>
+        <pre style="background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; font-family: var(--mono); font-size: 13px; line-height: 1.5; overflow-x: auto;">
+& "&lt;wep&gt;" env run -- "&lt;node&gt;" src/cli.js scan --fast</pre>
+      </div>
+    </div>
+  </section>
+
+</div>
+</main>
+
+<footer class="footer">
+  <div class="container">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width: 16px; height: 16px; vertical-align: middle; margin-right: 6px;" aria-hidden="true">
+          <path d="M4 3h16v18H4z"/>
+          <path d="M8 9h2v6H8z"/>
+          <path d="M13 9h2v6h-2z"/>
+          <path d="M8 13h7v2H8z"/>
+        </svg>
+        storagereclaim 0.1.0
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/Alot1z/storagereclaim" target="_blank" rel="noopener">GitHub (private)</a>
+        <a href="https://github.com/Alot1z/storagereclaim-site" target="_blank" rel="noopener">Site repo (public)</a>
+        <a href="docs/USAGE.md">Usage</a>
+        <a href="LICENSE">MIT License</a>
+      </div>
+      <div class="footer-credit">
+        Design direction inspired by public source and README layouts of large GitHub projects. See DESIGN-INSPIRATION.md in the site repo.
+      </div>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function(){
+  'use strict';
+
+  var driveCards = document.querySelectorAll('.drive-card');
+  var driveTables = {
+    C: document.getElementById('driveTableC'),
+    D: document.getElementById('driveTableD'),
+    E: document.getElementById('driveTableE')
+  };
+  var driveNotes = {
+    D: document.getElementById('driveNoteD'),
+    E: document.getElementById('driveNoteE')
+  };
+
+  function showDrive(letter) {
+    for (var key in driveTables) {
+      if (driveTables[key]) driveTables[key].style.display = 'none';
+    }
+    if (driveNotes.D) driveNotes.D.style.display = 'none';
+    if (driveNotes.E) driveNotes.E.style.display = 'none';
+    if (driveTables[letter]) driveTables[letter].style.display = 'block';
+    if (letter === 'D' && driveNotes.D) driveNotes.D.style.display = 'block';
+    if (letter === 'E' && driveNotes.E) driveNotes.E.style.display = 'block';
+    driveCards.forEach(function(card) {
+      card.classList.toggle('active', card.dataset.drive === letter);
+    });
+  }
+
+  driveCards.forEach(function(card) {
+    card.addEventListener('click', function() {
+      showDrive(card.dataset.drive);
+    });
+    card.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        showDrive(card.dataset.drive);
+      }
+    });
+  });
+
+  var copyButtons = document.querySelectorAll('.btn-copy');
+  copyButtons.forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      var text = btn.getAttribute('data-copy');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function() {
+          btn.textContent = 'Copied';
+          btn.classList.add('copied');
+          setTimeout(function() {
+            btn.textContent = 'Copy';
+            btn.classList.remove('copied');
+          }, 1500);
+        }).catch(function() {
+          fallbackCopy(text, btn);
+        });
+      } else {
+        fallbackCopy(text, btn);
+      }
+    });
+  });
+
+  function fallbackCopy(text, btn) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      btn.textContent = 'Copied';
+      btn.classList.add('copied');
+      setTimeout(function() {
+        btn.textContent = 'Copy';
+        btn.classList.remove('copied');
+      }, 1500);
+    } catch(e) {}
+    document.body.removeChild(ta);
+  }
+
+  var terminalCodeEls = document.querySelectorAll('.terminal-body code');
+  terminalCodeEls.forEach(function(codeEl) {
+    var parent = codeEl.parentNode;
+    var newCode = document.createElement('code');
+    newCode.textContent = codeEl.textContent;
+    newCode.style.display = 'inline';
+    var copyBtn = document.createElement('button');
+    copyBtn.className = 'btn-copy';
+    copyBtn.setAttribute('data-copy', codeEl.textContent);
+    copyBtn.textContent = 'Copy';
+    copyBtn.setAttribute('aria-label', 'Copy command to clipboard');
+    var wrap = document.createElement('span');
+    wrap.style.display = 'inline-flex';
+    wrap.style.alignItems = 'center';
+    wrap.style.gap = '6px';
+    wrap.appendChild(newCode);
+    wrap.appendChild(copyBtn);
+    parent.replaceChild(wrap, codeEl);
+  });
+
+  var toggleBtn = document.createElement('button');
+  toggleBtn.className = 'nav-link';
+  toggleBtn.textContent = 'Theme';
+  toggleBtn.setAttribute('aria-label', 'Toggle light or dark theme');
+  toggleBtn.style.marginLeft = '8px';
+  toggleBtn.style.fontFamily = 'var(--mono)';
+  toggleBtn.style.fontSize = '12px';
+  toggleBtn.style.padding = '6px 10px';
+
+  var storedTheme = localStorage.getItem('theme');
+  function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme === 'dark' ? 'dark' : '');
+    toggleBtn.textContent = theme === 'dark' ? 'Light' : 'Dark';
+  }
+
+  toggleBtn.addEventListener('click', function() {
+    var current = document.documentElement.getAttribute('data-theme') === 'dark';
+    var next = current ? 'light' : 'dark';
+    localStorage.setItem('theme', next);
+    applyTheme(next);
+  });
+
+  var headerNav = document.querySelector('.header-nav');
+  if (headerNav) {
+    headerNav.appendChild(toggleBtn);
+  }
+
+  applyTheme(storedTheme);
+
+  var styleSheet = document.createElement('style');
+  styleSheet.textContent = [
+    '[data-theme="dark"] {',
+    '  --bg: #0f0f0f; --bg-panel: #181818; --bg-card: #222222;',
+    '  --text: #e8e8e8; --text-secondary: #a0a0a0; --text-muted: #666666;',
+    '  --border: #333333; --border-strong: #444444;',
+    '  --accent: #f08a3f; --accent-soft: #3a2418; --accent-bg: #c0601a;',
+    '  --shadow: 0 1px 3px rgba(0,0,0,0.3), 0 1px 2px rgba(0,0,0,0.2);',
+    '  --shadow-lg: 0 4px 12px rgba(0,0,0,0.4), 0 2px 4px rgba(0,0,0,0.2);',
+    '}',
+    '[data-theme="dark"] .terminal-body { background: #0d0d0d; color: #d4d4d4; }',
+    '[data-theme="dark"] .terminal-body .prompt { color: #569cd6; }',
+    '[data-theme="dark"] .terminal-body .command { color: #dcdcaa; }',
+    '[data-theme="dark"] .terminal-body .output { color: #9cdcfe; }',
+    '[data-theme="dark"] .terminal-body .dim { color: #6a6a6a; }',
+    '[data-theme="dark"] .terminal-body .success { color: #4ec9b0; }',
+    '[data-theme="dark"] .terminal-bar { background: #1a1a1a; border-bottom-color: #333; }',
+    '[data-theme="dark"] .terminal-title { color: #999; }',
+    '[data-theme="dark"] .repo-file-tree .folder { color: #f08a3f; }',
+    '[data-theme="dark"] .repo-file-tree .file { color: #aaa; }',
+    '[data-theme="dark"] .repo-file-tree .indent { color: #666; }',
+    '[data-theme="dark"] .compare-table th { background: #1a1a1a; }',
+    '[data-theme="dark"] .compare-table td { border-bottom-color: #333; }',
+    '[data-theme="dark"] .scan-cmd { background: #1a1a1a; border-color: #333; }',
+    '[data-theme="dark"] .scan-cmd code { background: #222222; color: #e8e8e8; }',
+    '[data-theme="dark"] .step pre { background: #1a1a1a; border-color: #333; }',
+    '[data-theme="dark"] .step code { background: #222222; color: #e8e8e8; }',
+    '[data-theme="dark"] .block pre { background: #1a1a1a; border-color: #333; }',
+    '[data-theme="dark"] .block code { background: #222222; color: #e8e8e8; }',
+    '[data-theme="dark"] .limit-card { background: #1a1a1a; border-color: #333; }',
+    '[data-theme="dark"] .limit-card code { background: #222222; color: #e8e8e8; }',
+  ].join('\n');
+  document.head.appendChild(styleSheet);
+
+})();
+</script>
+
+</body>
+</html>
